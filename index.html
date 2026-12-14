@@ -82,7 +82,41 @@ html.echo-booting{overflow:hidden!important}
 #echo-startup .boot-track{width:min(180px,64vw);height:3px;background:#282828;border-radius:4px;overflow:hidden;margin-top:8px}
 #echo-startup .boot-track::after{content:'';display:block;width:100%;height:100%;background:#eee;border-radius:inherit;transform-origin:left center;animation:echoBootProgress 5s linear both}
 @keyframes echoBootProgress{from{transform:scaleX(0)}to{transform:scaleX(1)}}
-@media(prefers-reduced-motion:reduce){#echo-startup .boot-track::after{animation:none;transform:none}}</style>
+@media(prefers-reduced-motion:reduce){#echo-startup .boot-track::after{animation:none;transform:none}}/* Scroll scheduler V3: preserve the design, suspend work during interaction. */
+html.echo-booting body::after,html.echo-booting main *,html.echo-booting main *::before,html.echo-booting main *::after,
+html.echo-scrolling body::after,html.echo-scrolling main *,html.echo-scrolling main *::before,html.echo-scrolling main *::after{
+ animation-play-state:paused!important;
+}
+html.echo-scrolling{scroll-behavior:auto!important}
+html.echo-scrolling .nav{transition:none!important}
+.tile{position:relative}
+@media(max-width:760px),(pointer:coarse){
+ /* Avoid reflow from estimated heights when a section approaches the viewport. */
+ main>.section,main>.outro{content-visibility:visible;contain-intrinsic-size:none}
+ .visual{perspective:none}
+ .section{box-shadow:inset 0 1px 0 #ffffff17,0 8px 24px #0003}
+ .screen{box-shadow:0 12px 24px #0009,0 0 0 1px #777}
+ .float,.phone,.demo-phone,.profile-peek,.stream-display,.voice-side,.friends-side,.call-phone,.platform-main,.orb{box-shadow:0 8px 20px #0007}
+ /* A small moving layer replaces the full-document star texture. */
+ body::after{display:none}
+ .hero::after{content:'';position:absolute;inset:0;pointer-events:none;z-index:-1;background-image:radial-gradient(circle,#fff6 1px,transparent 1.8px),radial-gradient(circle,#fff3 1px,transparent 2.2px);background-size:139px 157px,223px 199px;background-position:21px 31px,99px 70px;opacity:.28;animation:echoStarLocal 30s linear infinite}
+ @keyframes echoStarLocal{0%,100%{transform:translateY(-8px)}50%{transform:translateY(8px)}}
+ html.echo-scrolling .hero::after,html.echo-booting .hero::after,html.hero-outside .hero::after{animation-play-state:paused!important}
+ /* Only the principal pieces of the hero animate together on phones. */
+ .hero .float{animation:none}
+ .hero .screen,.hero .phone{backface-visibility:hidden}
+ /* Keep animated badges without continuously repainting their background. */
+ .friend.highlight{animation:none;background:#333}
+ .platform-list .platform-icon:nth-child(n){animation:none}
+ .platform-list .platform-icon{background:#333;color:#ddd}
+ .platform-list .platform-icon.echo-selected{background:#eee;color:#111}
+}
+@media(prefers-reduced-motion:reduce){.hero::after{animation:none!important}}@media(max-width:760px),(pointer:coarse){
+ .platform-main svg:nth-child(n){animation:none!important;opacity:0}
+ .platform-main svg.echo-current{opacity:1}
+ .platform-main svg:first-child:not(.echo-current){opacity:0}
+ .platform-main:not(.echo-platform-ready) svg:first-child{opacity:1}
+}</style>
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="EchoTTY">
 <meta property="og:title" content="EchoTTY (Tutu Messenger) — официальный сайт | MR_DEYLL">
@@ -134,15 +168,15 @@ if(/Android|iPhone|iPad/i.test(navigator.userAgent))document.querySelectorAll('.
  const reduce=matchMedia('(prefers-reduced-motion: reduce)'),mobile=matchMedia('(max-width:760px), (pointer:coarse)');
  let visible=false,wanted=false,loaded=false,preparedURL=null,preparing=false;
  const boot=window.echoStartup,html=document.documentElement;
- const booting=()=>html.classList.contains('echo-booting');
+ const booting=()=>html.classList.contains('echo-booting');let scrolling=false,scrollTimer=0,scene=null,videoRequested=false;
  const mediaPath=source.dataset.src;
  const warmController=new AbortController();
  function play(){
-  if(booting()||preparing)return;
+  if(booting()||preparing||scrolling||document.hidden||videoRequested)return;
   if(!loaded){source.src=mediaPath;video.load();loaded=true;}
-  video.play().then(()=>{button.hidden=true;}).catch(()=>{button.hidden=false;});
+  videoRequested=true;video.play().then(()=>{button.hidden=true;if(scrolling||!visible||document.hidden){video.pause();videoRequested=false;}}).catch(()=>{button.hidden=false;videoRequested=false;});
  }
- function sync(){if(!booting()&&visible&&!document.hidden&&(!reduce.matches||wanted)){play();}else{video.pause();}}
+ function sync(){if(!booting()&&!scrolling&&visible&&!document.hidden&&(!reduce.matches||wanted)){play();}else{video.pause();videoRequested=false;}}
  // Prepare actual assets during the splash, but never block the site on slow media.
  if(booting()){
   for(const node of document.querySelectorAll('body > header,body > nav,body > main,body > footer')){node.inert=true;node.setAttribute('data-echo-boot-inert','');}
@@ -165,14 +199,55 @@ if(/Android|iPhone|iPad/i.test(navigator.userAgent))document.querySelectorAll('.
  window.addEventListener('echo:ready',()=>{if(preparing){warmController.abort();preparing=false;}sync();},{once:true});
  window.addEventListener('pagehide',event=>{if(!event.persisted){warmController.abort();if(preparedURL)URL.revokeObjectURL(preparedURL);}});
  button.addEventListener('click',()=>{wanted=true;play();});
- video.addEventListener('error',()=>{if(preparedURL){URL.revokeObjectURL(preparedURL);preparedURL=null;video.removeAttribute('src');}button.hidden=false;button.textContent='Повторить воспроизведение';loaded=false;});
- const sections=document.querySelectorAll('main section,.marquee');
- for(const section of sections)section.classList.add('motion-paused');
+ video.addEventListener('error',()=>{if(preparedURL){URL.revokeObjectURL(preparedURL);preparedURL=null;video.removeAttribute('src');}button.hidden=false;button.textContent='Повторить воспроизведение';loaded=false;videoRequested=false;});
+ const sections=[...document.querySelectorAll('main section,.marquee')];
+ const ratios=new Map();
+ let platformTimer=0,platformIndex=0;
+ const platformIcons=[...document.querySelectorAll('.platform-list .platform-icon')];
+ const platformFrames=[...document.querySelectorAll('.platform-main svg')];
+ function stopPlatform(){clearInterval(platformTimer);platformTimer=0;}
+ function markPlatform(){
+  platformIcons.forEach((icon,i)=>icon.classList.toggle('echo-selected',i===platformIndex));platformFrames.forEach((frame,i)=>frame.classList.toggle('echo-current',i===platformIndex));platformFrames[0]?.parentElement.classList.add('echo-platform-ready');
+ }
+ function refreshPlatform(){
+  if(!mobile.matches||scrolling||document.hidden||booting()||scene?.id!=='platforms'||reduce.matches){stopPlatform();return;}
+  if(!platformTimer){platformIndex=0;markPlatform();platformTimer=setInterval(()=>{platformIndex=(platformIndex+1)%Math.max(1,platformIcons.length);markPlatform();},3000);}
+ }
+ function chooseScene(){
+  if(scrolling)return;
+  const candidates=sections.filter(s=>(ratios.get(s)||0)>0);
+  let next=null;
+  if(candidates.length){
+   // A single visible demo runs at once on phones. Measure only after scroll stops.
+   const middle=innerHeight/2;
+   next=candidates.reduce((best,s)=>{const r=s.getBoundingClientRect();const distance=Math.abs((r.top+r.bottom)/2-middle);return !best||distance<best.distance?{s,distance}:best;},null)?.s;
+  }
+  scene=next;
+  for(const s of sections)s.classList.toggle('motion-paused',mobile.matches?s!==scene:!(ratios.get(s)>0));
+  html.classList.toggle('hero-outside',mobile.matches?!scene?.classList.contains('hero'):!sections.some(s=>s.classList.contains('hero')&&ratios.get(s)>0));
+  visible=mobile.matches?scene?.id==='stream':sections.some(s=>s.id==='stream'&&ratios.get(s)>0);
+  refreshPlatform();sync();
+ }
+ function scrollStart(){
+  if(!scrolling){scrolling=true;html.classList.add('echo-scrolling');stopPlatform();sync();}
+  clearTimeout(scrollTimer);
+  scrollTimer=setTimeout(scrollFinish,180);
+ }
+ function scrollFinish(){
+  if(!scrolling)return;
+  scrolling=false;clearTimeout(scrollTimer);html.classList.remove('echo-scrolling');chooseScene();
+ }
+ sections.forEach(s=>s.classList.add('motion-paused'));
  if('IntersectionObserver' in window){
-  const io=new IntersectionObserver(entries=>{for(const e of entries){e.target.classList.toggle('motion-paused',!e.isIntersecting);if(e.target.classList.contains('hero'))document.documentElement.classList.toggle('hero-outside',!e.isIntersecting);if(e.target.id==='stream'){visible=e.isIntersecting;sync();}}},{threshold:0.1});
-  sections.forEach(e=>io.observe(e));
- }else{sections.forEach(e=>e.classList.remove('motion-paused'));visible=true;}
- document.addEventListener('visibilitychange',()=>{document.documentElement.classList.toggle('motion-paused',document.hidden);sync();});
- reduce.addEventListener?.('change',sync);mobile.addEventListener?.('change',sync);
+  const io=new IntersectionObserver(entries=>{for(const e of entries)ratios.set(e.target,e.isIntersecting?e.intersectionRatio:0);if(!scrolling)chooseScene();},{threshold:[0,.12,.3,.6,.85,1]});
+  sections.forEach(s=>io.observe(s));
+ }else{for(const s of sections)ratios.set(s,1);chooseScene();}
+ addEventListener('scroll',scrollStart,{passive:true});
+ addEventListener('touchmove',scrollStart,{passive:true});
+ addEventListener('wheel',scrollStart,{passive:true});
+ window.addEventListener('echo:ready',chooseScene,{once:true});
+ window.addEventListener('resize',()=>{if(!scrolling)chooseScene();},{passive:true});
+ document.addEventListener('visibilitychange',()=>{document.documentElement.classList.toggle('motion-paused',document.hidden);refreshPlatform();sync();});
+ reduce.addEventListener?.('change',()=>{refreshPlatform();sync()});mobile.addEventListener?.('change',chooseScene);
 })();
 </script></body></html>
