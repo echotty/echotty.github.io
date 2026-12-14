@@ -1,6 +1,12 @@
 <!doctype html>
 <html lang="ru">
-<head><meta name="referrer" content="strict-origin-when-cross-origin">
+<head><script id="echo-startup-init">
+(()=>{const html=document.documentElement;const start=performance.now();html.classList.add('echo-booting');
+ const release=()=>{if(!html.classList.contains('echo-booting'))return;html.classList.remove('echo-booting');document.querySelectorAll('[data-echo-boot-inert]').forEach(e=>{e.inert=false;e.removeAttribute('data-echo-boot-inert')});window.dispatchEvent(new Event('echo:ready'));};
+ window.echoStartup={start,deadline:start+5000,release};setTimeout(release,5000);
+ window.addEventListener('pageshow',e=>{if(e.persisted)release()});
+})();
+</script><meta name="referrer" content="strict-origin-when-cross-origin">
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#090909"><meta name="description" content="Официальный сайт EchoTTY (Tutu Messenger), автор MR_DEYLL. Мессенджер для личных сообщений, голосовых звонков, демонстрации экрана и сообществ. Скачать для Windows и Android или открыть веб-версию.">
 <title>EchoTTY (Tutu Messenger) — официальный сайт | MR_DEYLL</title>
@@ -66,7 +72,17 @@ html.motion-paused body::after,html.hero-outside body::after{animation-play-stat
  .btn:active,.pill:active{transform:scale(.98)}
 }
 @media(prefers-reduced-motion:reduce){body::after,.screen,.tile.speaking::after{animation:none!important}}
-</style>
+/* EchoTTY startup: a bounded, lightweight preparation screen. */
+#echo-startup{display:none;position:fixed;inset:0;z-index:10000;background:#080808;color:#f2f2f2;align-items:center;justify-content:center;flex-direction:column;gap:15px;isolation:isolate;text-align:center;padding:24px}
+html.echo-booting #echo-startup{display:flex}
+html.echo-booting{overflow:hidden!important}
+#echo-startup .boot-mark{width:76px;height:76px;color:#f1f1f1;flex:none}
+#echo-startup .boot-name{font:800 29px/1.1 Inter,Arial,sans-serif;letter-spacing:-1.6px}
+#echo-startup .boot-caption{font:400 12px/1.4 Inter,Arial,sans-serif;color:#999}
+#echo-startup .boot-track{width:min(180px,64vw);height:3px;background:#282828;border-radius:4px;overflow:hidden;margin-top:8px}
+#echo-startup .boot-track::after{content:'';display:block;width:100%;height:100%;background:#eee;border-radius:inherit;transform-origin:left center;animation:echoBootProgress 5s linear both}
+@keyframes echoBootProgress{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+@media(prefers-reduced-motion:reduce){#echo-startup .boot-track::after{animation:none;transform:none}}</style>
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="EchoTTY">
 <meta property="og:title" content="EchoTTY (Tutu Messenger) — официальный сайт | MR_DEYLL">
@@ -80,7 +96,10 @@ html.motion-paused body::after,html.hero-outside body::after{animation-play-stat
 <meta property="og:url" content="https://echotty.github.io/">
 <meta name="author" content="MR_DEYLL">
 </head>
-<body>
+<body><div id="echo-startup" role="status" aria-live="polite">
+ <svg class="boot-mark" viewBox="0 0 48 48" aria-hidden="true"><rect x="3" y="3" width="42" height="42" rx="13" fill="currentColor"/><path d="M12 25h4l3-9 5 17 5-18 4 10h3" stroke="#111" stroke-width="3.1" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+ <span class="boot-name">EchoTTY</span><div class="boot-track" aria-hidden="true"></div><span class="boot-caption">Подготовка сайта</span>
+</div>
 <svg aria-hidden="true" width="0" height="0" style="position:absolute;pointer-events:none"><defs>
 <symbol id="logo" viewBox="0 0 48 48"><rect x="3" y="3" width="42" height="42" rx="13" fill="currentColor"/><path d="M12 25h4l3-9 5 17 5-18 4 10h3" stroke="#111" stroke-width="3.1" fill="none" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 <symbol id="download-icon" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></symbol>
@@ -113,11 +132,40 @@ if(/Android|iPhone|iPad/i.test(navigator.userAgent))document.querySelectorAll('.
 (()=>{
  const video=document.getElementById('gameplay-demo'),button=document.querySelector('.video-play'),source=video.querySelector('source');
  const reduce=matchMedia('(prefers-reduced-motion: reduce)'),mobile=matchMedia('(max-width:760px), (pointer:coarse)');
- let visible=false,wanted=false,loaded=false;
- function play(){if(!loaded){source.src=source.dataset.src;video.load();loaded=true;}video.play().then(()=>{button.hidden=true;}).catch(()=>{button.hidden=false;});}
- function sync(){if(visible&&!document.hidden&&(!reduce.matches||wanted)){play();}else{video.pause();}}
+ let visible=false,wanted=false,loaded=false,preparedURL=null,preparing=false;
+ const boot=window.echoStartup,html=document.documentElement;
+ const booting=()=>html.classList.contains('echo-booting');
+ const mediaPath=source.dataset.src;
+ const warmController=new AbortController();
+ function play(){
+  if(booting()||preparing)return;
+  if(!loaded){source.src=mediaPath;video.load();loaded=true;}
+  video.play().then(()=>{button.hidden=true;}).catch(()=>{button.hidden=false;});
+ }
+ function sync(){if(!booting()&&visible&&!document.hidden&&(!reduce.matches||wanted)){play();}else{video.pause();}}
+ // Prepare actual assets during the splash, but never block the site on slow media.
+ if(booting()){
+  for(const node of document.querySelectorAll('body > header,body > nav,body > main,body > footer')){node.inert=true;node.setAttribute('data-echo-boot-inert','');}
+  document.fonts?.ready.catch(()=>{});
+  const icon=new Image();icon.src='/icons/light.png';icon.decode?.().catch(()=>{});
+  requestAnimationFrame(()=>{document.querySelector('.hero')?.getBoundingClientRect();});
+  if(!reduce.matches&&!navigator.connection?.saveData&&!matchMedia('(prefers-reduced-data: reduce)').matches){
+   preparing=true;
+   const remaining=Math.max(0,boot.deadline-performance.now()-200);
+   const limit=setTimeout(()=>warmController.abort(),remaining);
+   fetch(mediaPath,{signal:warmController.signal,cache:'force-cache'}).then(response=>{
+    if(!response.ok)throw Error('Media unavailable');
+    return response.blob();
+   }).then(blob=>{
+    if(!booting()||warmController.signal.aborted||blob.size===0||blob.size>8*1024*1024)return;
+    preparedURL=URL.createObjectURL(blob);video.src=preparedURL;video.preload='auto';loaded=true;video.load();
+   }).catch(()=>{}).finally(()=>{clearTimeout(limit);preparing=false;sync();});
+  }
+ }
+ window.addEventListener('echo:ready',()=>{if(preparing){warmController.abort();preparing=false;}sync();},{once:true});
+ window.addEventListener('pagehide',event=>{if(!event.persisted){warmController.abort();if(preparedURL)URL.revokeObjectURL(preparedURL);}});
  button.addEventListener('click',()=>{wanted=true;play();});
- video.addEventListener('error',()=>{button.hidden=false;button.textContent='Повторить воспроизведение';loaded=false;});
+ video.addEventListener('error',()=>{if(preparedURL){URL.revokeObjectURL(preparedURL);preparedURL=null;video.removeAttribute('src');}button.hidden=false;button.textContent='Повторить воспроизведение';loaded=false;});
  const sections=document.querySelectorAll('main section,.marquee');
  for(const section of sections)section.classList.add('motion-paused');
  if('IntersectionObserver' in window){
